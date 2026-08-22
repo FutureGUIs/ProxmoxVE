@@ -5,12 +5,29 @@
 # License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
 # Source: https://github.com/TechJeeper/Printventory
 
-if [[ -z "${FUNCTIONS_FILE_PATH:-}" ]]; then
-  echo "ERROR: This installer must be launched by ct/printventory.sh through the ProxmoxVE framework." >&2
-  exit 1
-fi
+if [[ -n "${FUNCTIONS_FILE_PATH:-}" ]]; then
+  source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
+else
+  if ! command -v curl >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y curl
+  fi
 
-source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
+  APPLICATION="${APPLICATION:-Printventory}"
+  app="${app:-printventory}"
+  PASSWORD="${PASSWORD:-}"
+  SSH_ROOT="${SSH_ROOT:-no}"
+  SSH_AUTHORIZED_KEY="${SSH_AUTHORIZED_KEY:-}"
+  CACHER="${CACHER:-no}"
+  CACHER_IP="${CACHER_IP:-}"
+
+  install_functions_url="https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/misc/install.func"
+  install_functions="$(curl -fsSL "$install_functions_url")" || {
+    echo "ERROR: Unable to download the ProxmoxVE install framework from $install_functions_url" >&2
+    exit 1
+  }
+  source /dev/stdin <<<"$install_functions"
+fi
 
 if ! declare -F setting_up_container >/dev/null; then
   echo "ERROR: The ProxmoxVE install framework did not load correctly." >&2
@@ -138,4 +155,14 @@ msg_ok "Created Service"
 
 motd_ssh
 customize
+
+if [[ -n "${PRINTVENTORY_SCRIPT_ROOT:-}" ]]; then
+  cat <<EOF >/usr/bin/update
+#!/usr/bin/env bash
+export COMMUNITY_SCRIPTS_URL="${PRINTVENTORY_SCRIPT_ROOT}"
+bash -c "\$(curl -fsSL \"\$COMMUNITY_SCRIPTS_URL/ct/printventory.sh\")" -s update
+EOF
+  chmod +x /usr/bin/update
+fi
+
 cleanup_lxc
