@@ -101,7 +101,7 @@ $STD npm config set fetch-retry-maxtimeout 120000
 $STD npm config set fetch-timeout 300000
 $STD npm install --ignore-scripts
 rm -rf node_modules/better-sqlite3/build
-$STD npx @electron/rebuild --version="$(node -p 'require("electron/package.json").version')"
+$STD ./node_modules/.bin/electron-builder install-app-deps
 chmod +x docker-entrypoint.sh
 git rev-parse HEAD >"$HOME/.printventory"
 
