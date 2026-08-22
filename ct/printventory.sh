@@ -36,6 +36,7 @@ install_printventory_dependencies() {
   NODE_VERSION="22" setup_nodejs
 
   ensure_dependencies \
+    git \
     g++ \
     make \
     python3 \
@@ -111,7 +112,17 @@ function update_script() {
     exit
   fi
 
-  if check_for_gh_release "printventory" "TechJeeper/Printventory"; then
+  local latest_commit
+  local current_commit
+  latest_commit="$(git ls-remote https://github.com/TechJeeper/Printventory.git refs/heads/main | awk '{print $1}')"
+  current_commit="$(cat "$HOME/.printventory" 2>/dev/null || true)"
+
+  if [[ -z "$latest_commit" ]]; then
+    msg_error "Unable to determine the latest Printventory commit."
+    exit 1
+  fi
+
+  if [[ "$latest_commit" != "$current_commit" ]]; then
     install_printventory_dependencies
 
     msg_info "Stopping ${APP}"
@@ -129,7 +140,7 @@ function update_script() {
       had_version_file=1
     fi
 
-    if ! CLEAN_INSTALL=1 fetch_and_deploy_gh_release "printventory" "TechJeeper/Printventory" "tarball" || ! build_printventory; then
+    if ! git clone --quiet --depth 1 --branch main https://github.com/TechJeeper/Printventory.git /opt/printventory || ! build_printventory; then
       rm -rf /opt/printventory
       mv "$rollback_dir" /opt/printventory
       if [[ "$had_version_file" == "1" ]]; then
@@ -141,6 +152,8 @@ function update_script() {
       msg_error "Update failed; restored the previous ${APP} installation."
       exit 1
     fi
+
+    echo "$latest_commit" >"$HOME/.printventory"
 
     msg_ok "Updated ${APP}"
 
@@ -162,6 +175,8 @@ function update_script() {
     rm -rf "$rollback_dir" "$version_backup"
     msg_ok "Started ${APP}"
     msg_ok "Updated successfully!"
+  else
+    msg_ok "No update required."
   fi
   exit
 }

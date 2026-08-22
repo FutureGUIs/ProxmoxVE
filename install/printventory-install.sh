@@ -43,6 +43,7 @@ update_os
 
 msg_info "Installing Dependencies"
 $STD apt install -y \
+  git \
   g++ \
   make \
   python3 \
@@ -87,7 +88,10 @@ msg_ok "Installed Dependencies"
 NODE_VERSION="22" setup_nodejs
 
 msg_info "Installing Printventory"
-fetch_and_deploy_gh_release "printventory" "TechJeeper/Printventory" "tarball"
+rm -rf /opt/printventory
+$STD git clone --depth 1 --branch main \
+  https://github.com/TechJeeper/Printventory.git \
+  /opt/printventory
 
 cd /opt/printventory
 $STD npm config set registry https://registry.npmjs.org/
@@ -99,6 +103,7 @@ $STD npm install --ignore-scripts
 rm -rf node_modules/better-sqlite3/build
 $STD npx @electron/rebuild --version="$(node -p 'require("electron/package.json").version')"
 chmod +x docker-entrypoint.sh
+git rev-parse HEAD >"$HOME/.printventory"
 
 mkdir -p /var/lib/printventory /mnt/models /root/.config
 rm -rf /root/.config/Printventory
