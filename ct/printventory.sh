@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 
-source "$(dirname "${BASH_SOURCE[0]}")/../misc/build.func" 2>/dev/null || source <(curl -fsSL "${COMMUNITY_SCRIPTS_URL:-https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main}/misc/build.func")
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/../misc/build.func" ]]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/../misc/build.func"
+else
+  source <(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/misc/build.func)
+fi
+
+if ! declare -F header_info >/dev/null; then
+  echo "ERROR: Unable to load the ProxmoxVE build framework." >&2
+  exit 1
+fi
 
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: community-scripts contributor
-# License: MIT | https://github.com/community-scripts/ProxmoxVED/raw/main/LICENSE
+# License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
 # Source: https://github.com/TechJeeper/Printventory
 
 APP="Printventory"
@@ -71,10 +80,25 @@ install_printventory_dependencies() {
 build_printventory() {
   cd /opt/printventory
   $STD npm config set registry https://registry.npmjs.org/
+  $STD npm config set fetch-retries 10
+  $STD npm config set fetch-retry-mintimeout 20000
+  $STD npm config set fetch-retry-maxtimeout 120000
+  $STD npm config set fetch-timeout 300000
   $STD npm install --ignore-scripts
   rm -rf node_modules/better-sqlite3/build
   $STD npx @electron/rebuild --version="$(node -p 'require("electron/package.json").version')"
   chmod +x docker-entrypoint.sh
+}
+
+wait_for_printventory() {
+  local attempt
+  for attempt in {1..30}; do
+    if curl -fsS --max-time 2 http://127.0.0.1:5000/ >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
 }
 
 function update_script() {
@@ -87,19 +111,55 @@ function update_script() {
     exit
   fi
 
-  install_printventory_dependencies
-
   if check_for_gh_release "printventory" "TechJeeper/Printventory"; then
+    install_printventory_dependencies
+
     msg_info "Stopping ${APP}"
     systemctl stop printventory
     msg_ok "Stopped ${APP}"
 
     msg_info "Updating ${APP}"
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "printventory" "TechJeeper/Printventory" "tarball"
-    build_printventory
+    local rollback_dir="/opt/printventory.rollback"
+    local version_backup="/tmp/printventory-version.$$.bak"
+    local had_version_file=0
+    rm -rf "$rollback_dir"
+    mv /opt/printventory "$rollback_dir"
+    if [[ -f "$HOME/.printventory" ]]; then
+      cp "$HOME/.printventory" "$version_backup"
+      had_version_file=1
+    fi
+
+    if ! CLEAN_INSTALL=1 fetch_and_deploy_gh_release "printventory" "TechJeeper/Printventory" "tarball" || ! build_printventory; then
+      rm -rf /opt/printventory
+      mv "$rollback_dir" /opt/printventory
+      if [[ "$had_version_file" == "1" ]]; then
+        mv "$version_backup" "$HOME/.printventory"
+      else
+        rm -f "$HOME/.printventory"
+      fi
+      systemctl start printventory
+      msg_error "Update failed; restored the previous ${APP} installation."
+      exit 1
+    fi
+
     msg_ok "Updated ${APP}"
 
     systemctl start printventory
+    if ! wait_for_printventory; then
+      journalctl -u printventory -n 50 --no-pager >&2
+      systemctl stop printventory
+      rm -rf /opt/printventory
+      mv "$rollback_dir" /opt/printventory
+      if [[ "$had_version_file" == "1" ]]; then
+        mv "$version_backup" "$HOME/.printventory"
+      else
+        rm -f "$HOME/.printventory"
+      fi
+      systemctl start printventory
+      msg_error "Updated ${APP} did not become ready; restored the previous installation."
+      exit 1
+    fi
+    rm -rf "$rollback_dir" "$version_backup"
     msg_ok "Started ${APP}"
     msg_ok "Updated successfully!"
   fi

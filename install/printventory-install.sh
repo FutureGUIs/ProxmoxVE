@@ -2,10 +2,20 @@
 
 # Copyright (c) 2021-2026 community-scripts ORG
 # Author: community-scripts contributor
-# License: MIT | https://github.com/community-scripts/ProxmoxVED/raw/main/LICENSE
+# License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
 # Source: https://github.com/TechJeeper/Printventory
 
+if [[ -z "${FUNCTIONS_FILE_PATH:-}" ]]; then
+  echo "ERROR: This installer must be launched by ct/printventory.sh through the ProxmoxVE framework." >&2
+  exit 1
+fi
+
 source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
+
+if ! declare -F setting_up_container >/dev/null; then
+  echo "ERROR: The ProxmoxVE install framework did not load correctly." >&2
+  exit 1
+fi
 
 color
 verb_ip6
@@ -64,6 +74,10 @@ fetch_and_deploy_gh_release "printventory" "TechJeeper/Printventory" "tarball"
 
 cd /opt/printventory
 $STD npm config set registry https://registry.npmjs.org/
+$STD npm config set fetch-retries 10
+$STD npm config set fetch-retry-mintimeout 20000
+$STD npm config set fetch-retry-maxtimeout 120000
+$STD npm config set fetch-timeout 300000
 $STD npm install --ignore-scripts
 rm -rf node_modules/better-sqlite3/build
 $STD npx @electron/rebuild --version="$(node -p 'require("electron/package.json").version')"
@@ -105,6 +119,21 @@ WantedBy=multi-user.target
 EOF
 
 systemctl enable -q --now printventory
+
+printventory_ready=0
+for attempt in {1..30}; do
+  if curl -fsS --max-time 2 http://127.0.0.1:5000/ >/dev/null 2>&1; then
+    printventory_ready=1
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$printventory_ready" != "1" ]]; then
+  journalctl -u printventory -n 50 --no-pager >&2
+  msg_error "Printventory did not become ready on port 5000."
+  exit 1
+fi
 msg_ok "Created Service"
 
 motd_ssh
